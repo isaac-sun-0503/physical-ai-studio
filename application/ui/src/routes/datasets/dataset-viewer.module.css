@@ -1,8 +1,11 @@
 .viewerPanel {
     height: 100%;
+    min-width: 0;
     box-sizing: border-box;
     padding-inline-end: var(--spectrum-global-dimension-size-200);
     overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
 }
 
 .listPanel {

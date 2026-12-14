@@ -43,11 +43,14 @@ export const AppLayout = () => {
                 <AppSidebar />
                 <View
                     gridArea='content'
+                    elementType='main'
                     minHeight={0}
+                    minWidth={0}
                     height='100%'
                     backgroundColor={'gray-75'}
                     position={'relative'}
                     padding={'size-300'}
+                    UNSAFE_style={{ overflow: 'auto', scrollbarGutter: 'stable' }}
                 >
                     <Suspense fallback={<Loading mode='overlay' />}>
                         <Outlet />

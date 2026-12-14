@@ -97,7 +97,7 @@ export const EpisodeViewer = ({ episode, dataset, environment, isPlaceholder = f
                             />
                         )}
                     </Flex>
-                    <Flex direction={'row'} flex gap={'size-100'}>
+                    <Flex direction={'row'} flex minHeight={0} minWidth={0} gap={'size-100'}>
                         <EpisodeDockView
                             key={dataset.id}
                             episode={episode}
