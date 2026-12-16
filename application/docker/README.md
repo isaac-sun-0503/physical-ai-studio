@@ -202,6 +202,33 @@ Toolkit for the `graphics` driver capability (`NVIDIA_DRIVER_CAPABILITIES=comput
 rendering runs on the GPU; set the variable yourself when you run the image another way. Without a usable
 GPU driver, a simulation starts without cameras and says so in its start log.
 
+### CPU image for slow MuJoCo startup
+
+If MuJoCo 0.6.1 reports `robot owner did not become ready within 10.0s`, put a local
+copy of `physicalai_mujoco_plugin-0.6.1.tar.gz` (the PyPI source distribution pinned
+in `application/backend/uv.lock`, not the wheel) in `application/docker`. Build
+the CPU overlay from that directory:
+
+```bash
+docker build --pull=false -f Dockerfile.mujoco-cpu \
+  -t ghcr.io/open-edge-platform/physical-ai-studio-cpu:mujoco-timeout-60s .
+```
+
+The overlay reuses the pulled Studio CPU image and builds a patched wheel from
+the verified MuJoCo 0.6.1 source distribution. It gives the MuJoCo owner 60 seconds
+to report ready without disabling cameras or changing Studio's other timeouts.
+Use a clean Studio CPU base without the plugin already installed; override it with
+`--build-arg STUDIO_CPU_IMAGE=<local-cpu-image>` if needed. The build resolves only
+the wheel's build tools and missing simulation dependencies, not training dependencies.
+
+Building does not change a running container. To switch, run this from the
+directory and Compose project you used to start Studio. This recreates the CPU
+container with the patched image and reuses the project's storage volume:
+
+```bash
+IMAGE_TAG=mujoco-timeout-60s docker compose --profile cpu up -d --no-build --pull never physical-ai-studio-cpu
+```
+
 ## Volumes and Data Persistence
 
 The compose file defines one named volume:

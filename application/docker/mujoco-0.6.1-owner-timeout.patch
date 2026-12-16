@@ -1,0 +1,12 @@
+diff --git a/src/physicalai_mujoco_plugin/__main__.py b/src/physicalai_mujoco_plugin/__main__.py
+--- a/src/physicalai_mujoco_plugin/__main__.py
++++ b/src/physicalai_mujoco_plugin/__main__.py
+@@ -612,6 +612,8 @@ def _run_start(args: argparse.Namespace, status: _StatusWriter) -> None:
+         name=owner_name,
+         allow_remote=args.allow_remote,
+         rate_hz=args.rate_hz,
++        # Software-rendered cameras can delay the owner's READY handshake.
++        connect_timeout=60.0,
+         # Without HTTP nothing keeps an unwatched owner alive; with it, stream viewers do.
+         idle_timeout=10.0 if args.idle_timeout is None and not http_enabled else args.idle_timeout,
+     )

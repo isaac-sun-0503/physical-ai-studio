@@ -1,0 +1,28 @@
+ARG STUDIO_CPU_IMAGE=ghcr.io/open-edge-platform/physical-ai-studio-cpu:main
+FROM ${STUDIO_CPU_IMAGE} AS mujoco-wheel
+
+USER root
+WORKDIR /tmp/mujoco-wheel
+COPY --chmod=0644 physicalai_mujoco_plugin-0.6.1.tar.gz mujoco-0.6.1-owner-timeout.patch ./
+RUN echo '4b5996d9fec164b5886c13974d29575db948930f78850a1475ca26c65f84d869  physicalai_mujoco_plugin-0.6.1.tar.gz' | sha256sum --check \
+    && tar -xzf physicalai_mujoco_plugin-0.6.1.tar.gz \
+    && cd physicalai_mujoco_plugin-0.6.1 \
+    && git apply --check ../mujoco-0.6.1-owner-timeout.patch \
+    && git apply ../mujoco-0.6.1-owner-timeout.patch \
+    && uv --no-cache build --wheel --out-dir /tmp/wheels
+
+FROM ${STUDIO_CPU_IMAGE}
+
+USER root
+# Allow new sim dependencies, but do not replace packages from the CPU base.
+RUN --mount=type=bind,from=mujoco-wheel,source=/tmp/wheels,target=/tmp/wheels,ro \
+    set -- /tmp/wheels/*.whl; \
+    if [ "$#" -ne 1 ] || [ "$1" != /tmp/wheels/physicalai_mujoco_plugin-0.6.1-py3-none-any.whl ] || [ ! -f "$1" ]; then \
+        echo 'Expected exactly one patched MuJoCo 0.6.1 wheel from the build stage.' >&2; exit 1; \
+    fi; \
+    uv pip list --python /app/application/backend/.venv/bin/python --format freeze > /tmp/studio-cpu-constraints.txt \
+    && uv --no-cache pip install --python /app/application/backend/.venv/bin/python \
+        --constraint /tmp/studio-cpu-constraints.txt \
+        "$1" \
+    && rm /tmp/studio-cpu-constraints.txt
+USER appuser
