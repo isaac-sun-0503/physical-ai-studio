@@ -65,6 +65,14 @@
     --dv-overlay-z-index: 999;
 }
 
+.dockviewThemePhysicalAi :global(.dv-content-container) {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+}
+
 /* Overwrite z-index of separator so that it doesn't get placed on top of dialogs */
 :global(.dv-separator-border) :global(.dv-view:not(:first-child):before) {
     z-index: 2 !important;

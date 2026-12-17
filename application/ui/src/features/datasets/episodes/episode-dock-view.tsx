@@ -114,8 +114,8 @@ export const EpisodeDockView = ({ episode, dataset, environment }: EpisodeViewer
     }, [episode, dataset, environment]);
 
     return (
-        <View flex>
-            <View backgroundColor={'gray-200'} height={'100%'} maxHeight='100vh' position={'relative'}>
+        <View flex minHeight={0} minWidth={0}>
+            <View backgroundColor={'gray-200'} height={'100%'} minHeight={0} minWidth={0} position={'relative'}>
                 <Suspense fallback={<CenteredLoading />}>
                     <DockviewReact onReady={onReady} components={components} theme={physicalAiTheme} />
                 </Suspense>

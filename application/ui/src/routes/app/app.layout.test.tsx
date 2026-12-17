@@ -52,4 +52,13 @@ describe('AppLayout', () => {
 
         expect(screen.getByText('child content')).toBeInTheDocument();
     });
+
+    it('scrolls route content within the application viewport', () => {
+        render(<AppLayout />, { route: '/projects', path: '/projects' });
+
+        expect(screen.getByRole('main')).toHaveStyle({
+            overflow: 'auto',
+            scrollbarGutter: 'stable',
+        });
+    });
 });

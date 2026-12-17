@@ -72,11 +72,12 @@ export const ProjectLayout = () => {
                 <Header project_id={project_id} />
                 <View
                     gridArea={'content'}
-                    maxHeight={'100vh'}
+                    elementType='main'
                     minWidth={0}
                     minHeight={0}
                     height='100%'
                     backgroundColor={'gray-75'}
+                    UNSAFE_style={{ overflow: 'auto', scrollbarGutter: 'stable' }}
                 >
                     <Suspense fallback={<Loading mode='overlay' />}>
                         <Outlet />
