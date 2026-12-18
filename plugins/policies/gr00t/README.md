@@ -13,6 +13,7 @@ The plugin follows the canonical rich plugin layout (`envs/`, `engine/`, `runtim
 | Environment                  | Source (`envs/__init__.py`)                                                            | Used for                                |
 | ---------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------- |
 | `default`                    | `GitProject`: Isaac-GR00T at the pinned commit, its own `uv.lock`                      | Training and PyTorch inference (CUDA)   |
+| `xpu-training`               | `BundledProject`: same Isaac-GR00T commit, separately locked XPU dependencies         | Opt-in single Intel GPU training (Linux x86-64) |
 | `robotics-ai-suite-openvino` | Same commit plus the Suite's 8 OpenVINO patches, declared by the OpenVINO `Enablement` | OpenVINO export and inference (CPU/GPU) |
 
 GR00T pins `transformers==4.57.3`, `numpy==1.26.4`, `torch==2.7.1`, and Python `<3.13`; Physical AI Runtime requires `transformers>=5.15`. GR00T is therefore never imported in the host: training and export run through Engine's `run_worker`, and Runtime inference runs in a worker of the package's environment.
@@ -101,6 +102,27 @@ physicalai train gr00t --base-model-path nvidia/GR00T-N1.7-3B --dataset-path /da
 ```
 
 The checkpoint keeps that config, so export and inference need only the dataset's `meta/modality.json`.
+
+### Intel GPU fine-tuning (experimental)
+
+Select XPU explicitly with `Engine.create("gr00t", device="xpu")` or place `--device xpu` immediately after `physicalai train gr00t`. Omitting the selector keeps CUDA training. The isolated XPU worker uses Python 3.10, PyTorch 2.7.1+XPU and CPU TorchCodec 0.4.0 with FFmpeg 6; the native Isaac-GR00T launcher and checkpoint format are unchanged. The worker requires one visible BF16-capable Intel GPU and refuses CPU or CUDA fallback. On a multi-GPU host, select the intended card with `ZE_AFFINITY_MASK` before starting Studio; the selected card is then `xpu:0` in the worker.
+
+On Ubuntu 24.04 x86-64, install the Intel GPU compute runtime and FFmpeg 6 system libraries. Authenticate to Hugging Face with access to the GR00T checkpoint and its gated `nvidia/Cosmos-Reason2-2B` backbone. In a separate Isaac-GR00T checkout at `3df8b3825d67f755e69141446f4315f281b9b7e6`, fetch the SO-101 example with `git lfs pull --include="demo_data/cube_to_bowl_5/**"`. From that checkout:
+
+```bash
+physicalai engine prepare gr00t --enablement xpu-training --accelerator xpu  # optional
+physicalai train gr00t --device xpu \
+  --base-model-path nvidia/GR00T-N1.7-3B \
+  --dataset-path "$PWD/demo_data/cube_to_bowl_5" \
+  --modality-config-path "$PWD/examples/SO100/so100_config.py" \
+  --embodiment-tag NEW_EMBODIMENT --output-dir "$PWD/runs/gr00t-xpu" \
+  --num-gpus 1 --global-batch-size 1 --dataloader-num-workers 0 \
+  --no-tune-diffusion-model --warmup-ratio 0 --weight-decay 0 \
+  --shard-size 1024 --num-shards-per-epoch 4 \
+  --max-steps 10 --save-steps 10 --save-total-limit 1 --save-only-model
+```
+
+Look for `checkpoint-10` under the output directory. The native launcher also saves the final model at the output root; budget disk for both copies. Model-only checkpoints can be loaded as weights for a new run but do not resume optimizer state. The earlier native B70 trial verified 10 optimizer updates and a fresh model-only reload on Ubuntu 26.04.1 with isolated FFmpeg 6 libraries. The integrated Studio command on Ubuntu 24.04 still needs an end-to-end hardware run. Inference and export keep their existing environment selection.
 
 Upstream-released checkpoints package the same way; pass the dataset that defines the I/O mapping and the embodiment:
 

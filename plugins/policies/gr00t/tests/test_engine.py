@@ -216,12 +216,20 @@ def test_training_runs_the_native_worker_through_core_and_records_provenance(
     }
     record = json.loads((checkpoint / "physicalai_run.json").read_text(encoding="utf-8"))
     assert record["environment"] == envs.provenance(envs.NATIVE)
-    with pytest.raises(ValueError, match="not a CUDA device"):
-        Gr00tEngine.run({"embodiment_tag": "x"}, dataset=Path("/d"), output_dir=Path("/o"), device="xpu")
 
     Gr00tEngine(device="cuda:0").train(["--max-steps", "1"])
     assert calls[1]["kwargs"]["argv"] == ["--max-steps", "1"]
     assert calls[1]["extra_env"] == {"CUDA_VISIBLE_DEVICES": "0"}
+
+    monkeypatch.setattr(engine, "sys", type("Platform", (), {"platform": "linux"}))
+    monkeypatch.setattr(engine.platform, "machine", lambda: "x86_64")
+    Gr00tEngine.run({"embodiment_tag": "x"}, dataset=Path("/d"), output_dir=Path("/o"), device="xpu")
+    assert calls[-1]["env"] is envs.XPU
+    assert calls[-1]["device"] == calls[-1]["accelerator"] == "xpu"
+    assert calls[-1]["kwargs"]["accelerator"] == "xpu"
+    assert calls[-1]["extra_env"] == {}
+    record = json.loads((checkpoint / "physicalai_run.json").read_text(encoding="utf-8"))
+    assert record["environment"] == envs.provenance(envs.XPU)
 
 
 _TYRO_PROBE = """
@@ -287,6 +295,17 @@ def test_cli_delegates_to_run_cli_with_the_train_worker_handler(monkeypatch: pyt
 
     assert Gr00tEngine.cli(["--max-steps", "1"], interpreter="/opt/py") == 3
     assert seen[1]["interpreter"] == "/opt/py"
+
+    monkeypatch.setattr(engine, "sys", type("Platform", (), {"platform": "linux"}))
+    monkeypatch.setattr(engine.platform, "machine", lambda: "x86_64")
+    assert Gr00tEngine.cli(["--device", "xpu", "--max-steps", "10"]) == 3
+    assert seen[2]["env"] is envs.XPU
+    assert seen[2]["accelerator"] == "xpu"
+    assert seen[2]["command"] == ["--max-steps", "10"]
+    assert seen[2]["kwargs"] == {"argv": ["--max-steps", "10"], "accelerator": "xpu"}
+
+    with pytest.raises(ValueError, match="immediately after"):
+        Gr00tEngine.cli(["--max-steps", "10", "--device=xpu"])
 
 
 def test_openvino_export_runs_job_directly_and_packages_its_record(

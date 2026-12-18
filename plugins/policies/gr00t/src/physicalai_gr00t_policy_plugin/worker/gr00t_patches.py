@@ -180,8 +180,37 @@ class TrainRun:
         (self.output_dir / RUN_INFO_NAME).write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
 
 
+def xpu_training_device() -> Any:
+    """Require a single BF16-capable XPU in a CUDA-free worker.
+
+    Returns:
+        The selected PyTorch device, also checked against the Trainer.
+
+    Raises:
+        RuntimeError: If the worker cannot perform single-device BF16 XPU training.
+    """
+    import torch
+
+    if torch.version.cuda is not None or not torch.xpu.is_available():
+        msg = "GR00T XPU training requires a CUDA-free PyTorch XPU build and an available Intel GPU."
+        raise RuntimeError(msg)
+    if int(os.environ.get("WORLD_SIZE", "1")) != 1 or torch.xpu.device_count() != 1:
+        msg = "GR00T XPU training requires one process and one visible Intel GPU; set ZE_AFFINITY_MASK."
+        raise RuntimeError(msg)
+    torch.xpu.set_device(0)
+    if not torch.xpu.is_bf16_supported():
+        msg = "GR00T XPU training requires BF16 support."
+        raise RuntimeError(msg)
+    return torch.device("xpu:0")
+
+
 @contextlib.contextmanager
-def finetune(ctx: Any, *, backbone: str | None = None) -> Generator[TrainRun, None, None]:
+def finetune(
+    ctx: Any,
+    *,
+    backbone: str | None = None,
+    accelerator: str = "cuda",
+) -> Generator[TrainRun, None, None]:
     """Adapt upstream fine-tuning for one run of ``launch_finetune.py``.
 
     Refuses remote code, reads LeRobot v3.0, optionally swaps the backbone, and
@@ -204,8 +233,18 @@ def finetune(ctx: Any, *, backbone: str | None = None) -> Generator[TrainRun, No
     run = TrainRun(backbone=backbone)
     native_run = experiment.run
     native_from_pretrained = AutoModel.from_pretrained
+    device = None
 
     def run_experiment(config: Any) -> Any:
+        nonlocal device
+        if accelerator == "xpu":
+            if config.training.num_gpus != 1:
+                msg = "GR00T XPU training requires --num-gpus 1; DeepSpeed is not supported."
+                raise ValueError(msg)
+            device = xpu_training_device()
+            config.training.tf32 = False
+            config.model.use_flash_attention = False
+            config.model.tune_vlln = False
         if config.training.num_gpus > 1 and int(os.environ.get("WORLD_SIZE", "1")) <= 1:
             msg = (
                 f"num_gpus={config.training.num_gpus}: the GR00T plugin fine-tunes on one GPU. "
@@ -220,14 +259,28 @@ def finetune(ctx: Any, *, backbone: str | None = None) -> Generator[TrainRun, No
         return native_run(config)
 
     def from_pretrained(*args: Any, **kwargs: Any) -> Any:
-        kwargs.setdefault("model_name", backbone)
+        if backbone:
+            kwargs.setdefault("model_name", backbone)
+        source = args[0] if args else kwargs.get("pretrained_model_name_or_path")
+        if accelerator == "xpu" and run.config is not None and source == run.config.training.start_from_checkpoint:
+            kwargs["use_flash_attention"] = False
         return native_from_pretrained(*args, **kwargs)
 
     trainer = progress_trainer(experiment.Gr00tTrainer, ctx, run, callback_base=TrainerCallback)
+
+    class XpuTrainer(trainer):  # type: ignore[misc,valid-type]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            training_args = kwargs["args"]
+            if training_args.device != device or training_args.deepspeed is not None:
+                msg = f"GR00T Trainer selected {training_args.device}, expected {device} without DeepSpeed."
+                raise RuntimeError(msg)
+            training_args.dataloader_pin_memory = False
+            super().__init__(*args, **kwargs)
+
     with contextlib.ExitStack() as stack:
         stack.enter_context(patch.object(experiment, "run", run_experiment))
-        stack.enter_context(patch.object(experiment, "Gr00tTrainer", trainer))
-        if backbone:
+        stack.enter_context(patch.object(experiment, "Gr00tTrainer", XpuTrainer if accelerator == "xpu" else trainer))
+        if backbone or accelerator == "xpu":
             stack.enter_context(patch.object(AutoModel, "from_pretrained", from_pretrained))
         yield run
     if run.config is None:

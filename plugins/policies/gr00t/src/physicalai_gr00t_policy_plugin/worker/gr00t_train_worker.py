@@ -13,6 +13,7 @@ the checkpoint so a later export knows the dataset and embodiment.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import gr00t_patches as patches
@@ -23,16 +24,34 @@ if TYPE_CHECKING:
 BACKBONE_ENV = "PHYSICALAI_GR00T_BACKBONE_SOURCE"
 
 
-def train(ctx: Any, argv: Sequence[str]) -> dict[str, str]:
+def train(ctx: Any, argv: Sequence[str], *, accelerator: str = "cuda") -> dict[str, str]:
     """Fine-tune with native GR00T arguments.
 
     Returns:
         The output directory, which is also the final checkpoint.
+
+    Raises:
+        RuntimeError: If the installed GR00T package does not provide the native launcher.
+        ValueError: If the training accelerator is unsupported.
     """
-    patches.use_one_gpu()
     ctx.raise_if_cancelled()
-    script = patches.project_dir(ctx) / "gr00t" / "experiment" / "launch_finetune.py"
-    with patches.finetune(ctx, backbone=os.environ.get(BACKBONE_ENV) or None) as run:
+    if accelerator == "xpu":
+        from gr00t import __file__ as gr00t_file
+
+        if gr00t_file is None:
+            msg = "The XPU worker could not locate the installed Isaac-GR00T package."
+            raise RuntimeError(msg)
+        script = Path(gr00t_file).parent / "experiment" / "launch_finetune.py"
+        if not script.is_file():
+            msg = f"The XPU worker could not find the native Isaac-GR00T launcher: {script}"
+            raise RuntimeError(msg)
+    elif accelerator == "cuda":
+        patches.use_one_gpu()
+        script = patches.project_dir(ctx) / "gr00t" / "experiment" / "launch_finetune.py"
+    else:
+        msg = f"Unsupported GR00T training accelerator: {accelerator!r}."
+        raise ValueError(msg)
+    with patches.finetune(ctx, backbone=os.environ.get(BACKBONE_ENV) or None, accelerator=accelerator) as run:
         patches.run_script(script, argv)
     run.raise_if_cancelled(ctx)
     return {"output_dir": str(run.output_dir), "checkpoint": str(run.output_dir)}

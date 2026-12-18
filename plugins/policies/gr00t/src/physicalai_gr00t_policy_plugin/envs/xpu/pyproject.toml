@@ -1,0 +1,38 @@
+[project]
+name = "physicalai-gr00t-xpu-environment"
+version = "0.1.0"
+requires-python = "==3.10.*"
+dependencies = [
+    "accelerate==1.13.0",
+    "gr00t",
+    "pytorch-triton-xpu==3.3.1",
+    "torch==2.7.1+xpu",
+    "torchvision==0.22.1+xpu",
+    "torchcodec==0.4.0",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+# The pinned project's CUDA-only deployments and multi-GPU dependencies do not
+# participate in native single-device training.
+exclude-dependencies = ["deepspeed", "flash-attn", "tensorrt-cu12", "tensorrt-cu13", "triton"]
+# Override the pinned source's CUDA-wheel indexes and Jetson TorchCodec wheel.
+override-dependencies = ["torch==2.7.1+xpu", "torchvision==0.22.1+xpu", "torchcodec==0.4.0"]
+
+[tool.uv.sources]
+gr00t = { git = "https://github.com/NVIDIA/Isaac-GR00T.git", rev = "3df8b3825d67f755e69141446f4315f281b9b7e6" }
+torch = { index = "pytorch-xpu" }
+torchvision = { index = "pytorch-xpu" }
+torchcodec = { index = "pytorch-cpu" }
+pytorch-triton-xpu = { index = "pytorch-xpu" }
+
+[[tool.uv.index]]
+name = "pytorch-xpu"
+url = "https://download.pytorch.org/whl/xpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
