@@ -444,6 +444,82 @@ experiment.run(cfg)
     assert bad_exit.value.code == 2
 
 
+def test_xpu_training_configures_native_checkpoint_and_trainer(
+    workers: dict[str, ModuleType],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    patches = workers["gr00t_patches"]
+    loads: list[dict[str, Any]] = []
+    xpu_device = object()
+    experiment_mod = ModuleType("gr00t.experiment.experiment")
+    transformers_mod = ModuleType("transformers")
+
+    def native_run(cfg: Any) -> None:  # ruff: ignore[any-type]
+        assert cfg.training.tf32 is False
+        assert cfg.model.use_flash_attention is False
+        assert cfg.model.tune_vlln is False
+        transformers_mod.AutoModel.from_pretrained("base")
+        transformers_mod.AutoModel.from_pretrained("unrelated")
+        args = SimpleNamespace(device=xpu_device, deepspeed=None, dataloader_pin_memory=True)
+        experiment_mod.Gr00tTrainer(args=args)
+        assert args.dataloader_pin_memory is False
+        args.device = "cpu"
+        with pytest.raises(RuntimeError, match="Trainer selected cpu"):
+            experiment_mod.Gr00tTrainer(args=args)
+
+    experiment_mod.run = native_run  # type: ignore[attr-defined]
+    experiment_mod.Gr00tTrainer = type(  # type: ignore[attr-defined]
+        "Gr00tTrainer",
+        (),
+        {"__init__": lambda _self, **_kwargs: None, "add_callback": lambda _self, _cb: None},
+    )
+    gr00t_exp_pkg = ModuleType("gr00t.experiment")
+    gr00t_exp_pkg.experiment = experiment_mod  # type: ignore[attr-defined]
+    transformers_mod.AutoModel = SimpleNamespace(from_pretrained=lambda *_a, **kw: loads.append(kw))  # type: ignore[attr-defined]
+    transformers_mod.TrainerCallback = type("TrainerCallback", (), {})  # type: ignore[attr-defined]
+
+    monkeypatch.setitem(sys.modules, "gr00t", ModuleType("gr00t"))
+    monkeypatch.setitem(sys.modules, "gr00t.experiment", gr00t_exp_pkg)
+    monkeypatch.setitem(sys.modules, "gr00t.experiment.experiment", experiment_mod)
+    monkeypatch.setitem(sys.modules, "transformers", transformers_mod)
+
+    monkeypatch.setattr(patches, "guard_remote_code", lambda: None)
+    monkeypatch.setattr(importlib.import_module("gr00t_lerobot_v3"), "install", lambda: None)
+    monkeypatch.setattr(patches, "xpu_training_device", lambda: xpu_device)
+    monkeypatch.setattr("importlib.metadata.version", lambda _name: "0.1.0")
+    cfg = SimpleNamespace(
+        training=SimpleNamespace(
+            num_gpus=1,
+            output_dir=tmp_path,
+            experiment_name=None,
+            start_from_checkpoint="base",
+            max_steps=1,
+        ),
+        model=SimpleNamespace(model_name="backbone"),
+        data=SimpleNamespace(datasets=[]),
+    )
+    with patches.finetune(_FakeContext(hosted=True, project=None), accelerator="xpu"):
+        experiment_mod.run(cfg)
+    assert loads == [{"use_flash_attention": False}, {}]
+
+
+@pytest.mark.parametrize(("cuda", "available"), [("12.8", True), (None, False)])
+def test_xpu_training_rejects_cuda_build_or_missing_xpu(
+    workers: dict[str, ModuleType],
+    monkeypatch: pytest.MonkeyPatch,
+    cuda: str | None,
+    *,
+    available: bool,
+) -> None:
+    torch = ModuleType("torch")
+    torch.version = SimpleNamespace(cuda=cuda)  # type: ignore[attr-defined]
+    torch.xpu = SimpleNamespace(is_available=lambda: available)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    with pytest.raises(RuntimeError, match="CUDA-free PyTorch XPU build"):
+        workers["gr00t_patches"].xpu_training_device()
+
+
 def test_run_info_records_the_dataset_embodiment_and_backbone(
     workers: dict[str, ModuleType],
     monkeypatch: pytest.MonkeyPatch,

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import platform
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -30,7 +32,7 @@ from physicalai.engine import (
 )
 
 from physicalai_gr00t_policy_plugin import envs
-from physicalai_gr00t_policy_plugin.envs import NATIVE, OPENVINO, WORKER_DIR
+from physicalai_gr00t_policy_plugin.envs import NATIVE, OPENVINO, WORKER_DIR, XPU
 from physicalai_gr00t_policy_plugin.runtime.descriptor import (
     BACKEND as FRAMEWORK,
 )
@@ -52,6 +54,12 @@ if TYPE_CHECKING:
 
 BACKBONE_SOURCE_ENV = "PHYSICALAI_GR00T_BACKBONE_SOURCE"
 
+XPU_ENABLEMENT = Enablement(
+    name="xpu-training",
+    upstream=f"{envs.UPSTREAM.repository}@{envs.UPSTREAM.revision}",
+    env=XPU,
+)
+
 OPENVINO_ENABLEMENT = Enablement(
     name=OPENVINO.name or "robotics-ai-suite-openvino",
     provides={POLICY: {"export": (FORMAT_OPENVINO,)}},
@@ -65,13 +73,22 @@ OPENVINO_ENABLEMENT = Enablement(
 )
 
 
+def _training_environment(accelerator: str) -> Environment:
+    if accelerator == "xpu":
+        if sys.platform != "linux" or platform.machine() != "x86_64":
+            msg = "GR00T XPU training requires Linux x86-64."
+            raise RuntimeError(msg)
+        return XPU
+    return NATIVE
+
+
 class Gr00tEngine(TrainingEngine):
     """Train, package, and export NVIDIA Isaac-GR00T N1.7 policies."""
 
     framework: ClassVar[str] = FRAMEWORK
     env: ClassVar[Environment | None] = NATIVE
     stock_export_formats: ClassVar[tuple[str, ...]] = (FORMAT_NATIVE,)
-    enablements: ClassVar[tuple[Enablement, ...]] = (OPENVINO_ENABLEMENT,)
+    enablements: ClassVar[tuple[Enablement, ...]] = (OPENVINO_ENABLEMENT, XPU_ENABLEMENT)
 
     def __init__(
         self,
@@ -86,8 +103,8 @@ class Gr00tEngine(TrainingEngine):
         Args:
             interpreter: User-managed interpreter for the ``default`` environment.
             project: Isaac-GR00T checkout used by *interpreter*.
-            device: ``auto``, ``cuda``, or ``cuda:N``; GR00T fine-tuning requires CUDA and
-                runs on one GPU: ``cuda:N``, or else the first one ``CUDA_VISIBLE_DEVICES`` lists.
+            device: ``auto``, ``cuda``, ``cuda:N``, or explicit ``xpu`` on Linux.
+                Expose one Intel GPU to the XPU worker with ``ZE_AFFINITY_MASK``.
             backbone_source: Development-only replacement for the checkpoint's backbone
                 repository, for when the upstream backbone repository is unavailable;
                 packages record the substitution. ``PHYSICALAI_GR00T_BACKBONE_SOURCE``
@@ -95,12 +112,13 @@ class Gr00tEngine(TrainingEngine):
         """
         self._interpreter = interpreter
         self._project = project
-        self._env = visible_devices(device)
+        self._accelerator = "xpu" if device.strip().lower() == "xpu" else "cuda"
+        self._env = {} if self._accelerator == "xpu" else visible_devices(device)
         if backbone_source:
             self._env[BACKBONE_SOURCE_ENV] = backbone_source
 
     def train(self, config: FinetuneConfig | Sequence[str], hooks: TrainHooks | None = None) -> Run:
-        """Fine-tune with upstream ``launch_finetune.py`` in the ``default`` environment.
+        """Fine-tune with upstream ``launch_finetune.py`` in the selected environment.
 
         Args:
             config: Upstream ``FinetuneConfig``, or native ``launch_finetune.py`` argument tokens.
@@ -110,20 +128,21 @@ class Gr00tEngine(TrainingEngine):
             The native output directory and final checkpoint.
         """
         argv = to_argv(config) if isinstance(config, FinetuneConfig) else [str(token) for token in config]
+        environment = _training_environment(self._accelerator)
         run = run_worker(
-            NATIVE,
+            environment,
             WORKER_DIR,
             handler="gr00t_train_worker",
-            kwargs={"argv": argv},
-            device="cuda",
+            kwargs={"argv": argv, **({"accelerator": "xpu"} if self._accelerator == "xpu" else {})},
+            device=self._accelerator,
             hooks=hooks,
-            accelerator="cuda",
+            accelerator=self._accelerator,
             interpreter=self._interpreter,
             project=self._project,
             extra_env=dict(self._env),
         )
         if run.checkpoint is not None and (run.checkpoint / RUN_INFO_NAME).is_file():
-            record_run(run.checkpoint, {"environment": envs.provenance(NATIVE)}, filename=RUN_INFO_NAME)
+            record_run(run.checkpoint, {"environment": envs.provenance(environment)}, filename=RUN_INFO_NAME)
         return run
 
     @classmethod
@@ -132,14 +151,32 @@ class Gr00tEngine(TrainingEngine):
 
         Returns:
             The native command's exit status.
+
+        Raises:
+            ValueError: If the device selector is misplaced or is not ``xpu``.
         """
+        accelerator = "cuda"
+        if argv and argv[0] == "--device":
+            if not argv[1:] or argv[1] != "xpu":
+                msg = "GR00T CLI expects --device xpu before native arguments; omit it for CUDA."
+                raise ValueError(msg)
+            accelerator, argv = "xpu", argv[2:]
+        elif argv and argv[0].startswith("--device="):
+            if argv[0] != "--device=xpu":
+                msg = "GR00T CLI expects --device=xpu before native arguments; omit it for CUDA."
+                raise ValueError(msg)
+            accelerator, argv = "xpu", argv[1:]
+        if any(arg == "--device" or arg.startswith("--device=") for arg in argv):
+            msg = "Place --device xpu immediately after 'physicalai train gr00t'."
+            raise ValueError(msg)
         return run_cli(
-            NATIVE,
+            _training_environment(accelerator),
             argv,
             entrypoint=WORKER_DIR,
             handler="gr00t_train_worker",
-            accelerator="cuda",
+            accelerator=accelerator,
             interpreter=interpreter,
+            kwargs={"argv": list(argv), "accelerator": "xpu"} if accelerator == "xpu" else None,
         )
 
     @classmethod

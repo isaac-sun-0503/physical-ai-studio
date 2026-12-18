@@ -14,6 +14,7 @@ from importlib import resources  # nosemgrep  # Python 3.10+ only.
 from typing import TYPE_CHECKING, Any
 
 from physicalai.isolate import (
+    BundledProject,
     Environment,
     GitProject,
     PatchFile,
@@ -83,6 +84,15 @@ NATIVE = Environment(
     source=UPSTREAM,
     profiles={"cu128": SyncProfile(python="3.10")},
     name="default",
+    owner=FRAMEWORK,
+    package="gr00t",
+    distribution=DISTRIBUTION,
+)
+
+XPU = Environment(
+    source=BundledProject(_PACKAGE / "envs" / "xpu"),
+    profiles={"xpu": SyncProfile(python="3.10")},
+    name="xpu-training",
     owner=FRAMEWORK,
     package="gr00t",
     distribution=DISTRIBUTION,
