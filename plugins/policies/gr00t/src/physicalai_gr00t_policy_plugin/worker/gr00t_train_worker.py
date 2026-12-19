@@ -51,6 +51,13 @@ def train(ctx: Any, argv: Sequence[str], *, accelerator: str = "cuda") -> dict[s
     else:
         msg = f"Unsupported GR00T training accelerator: {accelerator!r}."
         raise ValueError(msg)
+    if any(arg.startswith("--so101-") for arg in argv) or (
+        any(arg.upper().split("=")[-1] == "NEW_EMBODIMENT" for arg in argv)
+        and not any(arg.startswith(("--modality-config-path", "--modality_config_path")) for arg in argv)
+    ):
+        from gr00t_so101 import prepare_training
+
+        argv = prepare_training(argv, ctx.raise_if_cancelled)
     with patches.finetune(ctx, backbone=os.environ.get(BACKBONE_ENV) or None, accelerator=accelerator) as run:
         patches.run_script(script, argv)
     run.raise_if_cancelled(ctx)

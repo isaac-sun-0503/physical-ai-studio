@@ -13,7 +13,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .finetune_config import FinetuneConfig
 
@@ -25,6 +25,15 @@ FINETUNE_CONFIG_SHA256 = "3f6316bc0212a47f268c75bb598363408c35b04b06cf4c6cf22c01
 
 STUDIO_OWNED_FIELDS = frozenset({"dataset_path", "output_dir"})
 SCHEMA_TITLE = "GR00T N1.7 fine-tuning"
+
+
+@dataclasses.dataclass
+class StudioConfig(FinetuneConfig):
+    """Optional recording confirmations consumed before the native launcher."""
+
+    so101_actions: Literal["absolute"] | None = None
+    so101_front: str | None = None
+    so101_wrist: str | None = None
 
 
 def to_argv(config: FinetuneConfig) -> list[str]:
@@ -66,7 +75,7 @@ def from_settings(settings: Mapping[str, Any], *, dataset: Path, output_dir: Pat
             ``experiment_name`` that is not a plain folder name (upstream nests the
             checkpoint under ``output_dir/experiment_name``).
     """
-    known = {item.name for item in dataclasses.fields(FinetuneConfig)}
+    known = {item.name for item in dataclasses.fields(StudioConfig)}
     owned = sorted(STUDIO_OWNED_FIELDS & set(settings))
     if owned:
         msg = f"GR00T settings cannot override Studio-owned {', '.join(owned)}."
@@ -82,7 +91,7 @@ def from_settings(settings: Mapping[str, Any], *, dataset: Path, output_dir: Pat
     values: dict[str, Any] = {"base_model_path": DEFAULT_BASE_MODEL, **settings}
     values["dataset_path"] = str(dataset)
     values["output_dir"] = str(output_dir)
-    return FinetuneConfig(**values)
+    return StudioConfig(**values)
 
 
 def config_schema() -> dict[str, Any]:
@@ -94,8 +103,13 @@ def config_schema() -> dict[str, Any]:
     """
     from pydantic import TypeAdapter  # ruff: ignore[import-outside-top-level]
 
-    schema = TypeAdapter(FinetuneConfig).json_schema()
+    schema = TypeAdapter(StudioConfig).json_schema()
     properties = schema["properties"]
+    properties["so101_actions"]["description"] = (
+        "Confirm absolute SO-101 target positions to prepare Studio v3 data for NEW_EMBODIMENT."
+    )
+    for role in ("front", "wrist"):
+        properties[f"so101_{role}"]["description"] = f"Recorded {role} camera name if detection is ambiguous."
     for name in STUDIO_OWNED_FIELDS:
         properties.pop(name, None)
     properties["base_model_path"]["default"] = DEFAULT_BASE_MODEL

@@ -121,7 +121,13 @@ def test_to_argv_omits_none_and_renders_empty_dicts_as_a_bare_flag() -> None:
 def test_settings_schema_is_finetune_config_without_studio_owned_paths() -> None:
     schema = Gr00tEngine.config_schema("gr00t_n1d7")
     names = {item.name for item in dataclasses.fields(FinetuneConfig)}
-    assert set(schema["properties"]) == names - _STUDIO_OWNED
+    assert set(schema["properties"]) == (names - _STUDIO_OWNED) | {"so101_actions", "so101_front", "so101_wrist"}
+    config = from_settings(
+        {"embodiment_tag": "NEW_EMBODIMENT", "so101_actions": "absolute", "so101_front": "table"},
+        dataset=Path("/recording"),
+        output_dir=Path("/run"),
+    )
+    assert to_argv(config)[-4:] == ["--so101-actions", "absolute", "--so101-front", "table"]
     assert schema["required"] == ["embodiment_tag"]
     assert schema["additionalProperties"] is False
     assert schema["title"] == "GR00T N1.7 fine-tuning"
