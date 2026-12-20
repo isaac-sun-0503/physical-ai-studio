@@ -52,6 +52,10 @@ def train(ctx: Any, argv: Sequence[str], *, accelerator: str = "cuda") -> dict[s
         msg = f"Unsupported GR00T training accelerator: {accelerator!r}."
         raise ValueError(msg)
     with patches.finetune(ctx, backbone=os.environ.get(BACKBONE_ENV) or None, accelerator=accelerator) as run:
+        if any(arg.partition("=")[0] in {"--embodiment-mapping", "--modality-mapping"} for arg in argv):
+            from gr00t_studio import prepare_training
+
+            argv = prepare_training(argv, ctx.raise_if_cancelled)
         patches.run_script(script, argv)
     run.raise_if_cancelled(ctx)
     return {"output_dir": str(run.output_dir), "checkpoint": str(run.output_dir)}

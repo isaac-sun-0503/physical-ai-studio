@@ -1,0 +1,14 @@
+{
+  "robot_type": "SO101_Follower",
+  "groups": {
+    "single_arm": {
+      "joints": ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"],
+      "representation": "relative"
+    },
+    "gripper": {
+      "joints": ["gripper"],
+      "representation": "absolute"
+    }
+  },
+  "horizon": 16
+}

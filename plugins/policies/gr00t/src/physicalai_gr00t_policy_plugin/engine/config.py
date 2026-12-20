@@ -27,6 +27,14 @@ STUDIO_OWNED_FIELDS = frozenset({"dataset_path", "output_dir"})
 SCHEMA_TITLE = "GR00T N1.7 fine-tuning"
 
 
+@dataclasses.dataclass
+class StudioConfig(FinetuneConfig):
+    """Optional recording confirmations consumed before the native launcher."""
+
+    embodiment_mapping: str | None = None
+    modality_mapping: str | None = None
+
+
 def to_argv(config: FinetuneConfig) -> list[str]:
     """Render every field as the flags upstream ``tyro.cli(FinetuneConfig)`` parses.
 
@@ -66,7 +74,7 @@ def from_settings(settings: Mapping[str, Any], *, dataset: Path, output_dir: Pat
             ``experiment_name`` that is not a plain folder name (upstream nests the
             checkpoint under ``output_dir/experiment_name``).
     """
-    known = {item.name for item in dataclasses.fields(FinetuneConfig)}
+    known = {item.name for item in dataclasses.fields(StudioConfig)}
     owned = sorted(STUDIO_OWNED_FIELDS & set(settings))
     if owned:
         msg = f"GR00T settings cannot override Studio-owned {', '.join(owned)}."
@@ -82,7 +90,7 @@ def from_settings(settings: Mapping[str, Any], *, dataset: Path, output_dir: Pat
     values: dict[str, Any] = {"base_model_path": DEFAULT_BASE_MODEL, **settings}
     values["dataset_path"] = str(dataset)
     values["output_dir"] = str(output_dir)
-    return FinetuneConfig(**values)
+    return StudioConfig(**values)
 
 
 def config_schema() -> dict[str, Any]:
@@ -94,8 +102,10 @@ def config_schema() -> dict[str, Any]:
     """
     from pydantic import TypeAdapter  # ruff: ignore[import-outside-top-level]
 
-    schema = TypeAdapter(FinetuneConfig).json_schema()
+    schema = TypeAdapter(StudioConfig).json_schema()
     properties = schema["properties"]
+    properties["embodiment_mapping"]["description"] = "Path to reusable joint-space control JSON."
+    properties["modality_mapping"]["description"] = "Path to recording-specific field and camera bindings JSON."
     for name in STUDIO_OWNED_FIELDS:
         properties.pop(name, None)
     properties["base_model_path"]["default"] = DEFAULT_BASE_MODEL

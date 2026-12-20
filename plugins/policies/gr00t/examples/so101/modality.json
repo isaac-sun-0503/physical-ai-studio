@@ -1,0 +1,16 @@
+{
+  "recorded_actions": "absolute",
+  "state": {
+    "column": "observation.state",
+    "starts": {"single_arm": 0, "gripper": 5}
+  },
+  "action": {
+    "column": "action",
+    "starts": {"single_arm": 0, "gripper": 5}
+  },
+  "video": {
+    "front": "observation.images.frontcamera",
+    "wrist": "observation.images.wristcamera"
+  },
+  "language": "task_index"
+}

@@ -81,7 +81,7 @@ with Engine.load(openvino) as model:
     )
 ```
 
-The native CLI passes flags unchanged to `launch_finetune.py`:
+The CLI consumes the device selector and optional Studio mapping paths, then passes native flags to `launch_finetune.py`:
 
 ```bash
 physicalai train gr00t --base-model-path nvidia/GR00T-N1.7-3B \
@@ -102,6 +102,74 @@ physicalai train gr00t --base-model-path nvidia/GR00T-N1.7-3B --dataset-path /da
 ```
 
 The checkpoint keeps that config, so export and inference need only the dataset's `meta/modality.json`.
+
+### Studio v3 recording to Intel GPU
+
+Choose a reusable **embodiment mapping** (ordered joint groups, action representations,
+horizon) and a **modality mapping** for the recording (columns, indices, camera roles,
+language). The [SO-101 example and new-robot guide](examples/so101/README.md) use
+the same generic interface. Only use these mappings for recorded **absolute position
+targets**, never recorded deltas. Verify model compatibility before choosing GR00T.
+Use `NEW_EMBODIMENT` without `--modality-config-path`. The worker registers NVIDIA's
+native config in memory; no Python config or hand-written native metadata is needed.
+
+On Ubuntu with the prerequisites below, run from `plugins/policies/gr00t`:
+
+```bash
+uv sync --extra train
+export DATASET=/data/so101
+export MAPPING="$PWD/examples/so101"
+uv run --extra train physicalai train gr00t --device xpu \
+  --dataset-path "$DATASET" --embodiment-tag NEW_EMBODIMENT \
+  --embodiment-mapping "$MAPPING/embodiment.json" --modality-mapping "$MAPPING/modality.json" \
+  --base-model-path nvidia/GR00T-N1.7-3B --output-dir "$PWD/runs/so101-xpu" \
+  --num-gpus 1 --global-batch-size 1 --dataloader-num-workers 0 \
+  --no-tune-diffusion-model --warmup-ratio 0 --weight-decay 0 \
+  --shard-size 1024 --num-shards-per-epoch 4 \
+  --max-steps 1 --save-steps 1 --save-total-limit 1 --save-only-model
+```
+
+For CUDA, omit `--device xpu` and use a separate `runs/so101-cuda` output. This is a
+one-update smoke test, not a deployable policy. Before launching SFT the worker decodes
+all bound streams with CPU TorchCodec and checks timestamps, episode boundaries, vectors and
+task labels. It creates a private `studio-*` dataset view in the output directory with
+generated or validated existing `meta/modality.json`, independent statistics and symlinks
+to the original data. Keep the recording and view in place through export. A conflicting
+mapping stops preparation; an explicit custom config without mapping flags uses the native path.
+
+Check `checkpoint-1` and the final model in the run root. Export **that saved final model**
+with its recorded dataset view and run one offline prediction on Intel GPU, without a robot:
+
+```bash
+uv run --extra train python - <<'PY'
+import json
+from pathlib import Path
+import av
+import pandas as pd
+from physicalai.engine import Engine
+from physicalai_gr00t_policy_plugin.engine import Gr00tEngine
+
+run = Path("runs/so101-xpu")
+record = json.loads((run / "physicalai_run.json").read_text())
+assert record["global_step"] >= 1 and (run / "checkpoint-1/config.json").is_file()
+root = Path(record["dataset_path"])
+package = Gr00tEngine.export(run, "exports/so101", backend="openvino")
+mapping = json.loads((root / "meta/modality.json").read_text())
+images = {}
+for role, entry in mapping["video"].items():
+    key = entry.get("original_key", "observation.images." + role)
+    first = sorted((root / "videos" / key).glob("chunk-*/*.mp4"))[0]
+    with av.open(str(first)) as video:
+        images[key.removeprefix("observation.images.")] = next(video.decode(video=0)).to_ndarray(format="rgb24")
+row = pd.read_parquet(root / "data", filters=[("index", "==", 0)]).iloc[0]
+tasks = pd.read_parquet(root / "meta/tasks.parquet")
+bindings = json.loads((root / "meta/bindings.json").read_text())
+task = tasks.get("task", tasks.index)[tasks.task_index == row[bindings["language"]]].tolist()[0]
+with Engine.load(package, device="GPU") as model:
+    actions = model.predict_action_chunk({"images": images, "state": row[bindings["state"]["column"]], "task": task})
+    print(actions)
+PY
+```
 
 ### Intel GPU fine-tuning (experimental)
 
@@ -245,9 +313,9 @@ Provisioning from an empty uv cache takes about 4 minutes for `native` (15 GB, i
 
 ## Limitations
 
-- Training requires CUDA (upstream flash-attn and DeepSpeed build). XPU training is not enabled.
+- Training defaults to CUDA. The separate XPU profile is experimental and requires Linux x86-64.
 - Training runs on one GPU. Upstream's multi-GPU recipe (`torchrun` with `num_gpus` above 1) is not supported yet.
 - Studio's application does not train GR00T or run GR00T packages yet: it imports only its own policies and loads only `openvino` and `torch` exports. Use the engine API, the CLI, and Runtime directly.
-- Datasets need GR00T's `meta/modality.json`, which Studio does not write yet.
+- Without paired Studio mappings, datasets need GR00T's `meta/modality.json`.
 - Observations must have a single frame per modality (`delta_indices == [0]`).
 - Deployment needs the backbone repository in the Hugging Face cache: GR00T constructs the backbone before loading checkpoint weights.
