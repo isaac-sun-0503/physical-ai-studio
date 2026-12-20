@@ -13,7 +13,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from .finetune_config import FinetuneConfig
 
@@ -31,9 +31,8 @@ SCHEMA_TITLE = "GR00T N1.7 fine-tuning"
 class StudioConfig(FinetuneConfig):
     """Optional recording confirmations consumed before the native launcher."""
 
-    so101_actions: Literal["absolute"] | None = None
-    so101_front: str | None = None
-    so101_wrist: str | None = None
+    embodiment_mapping: str | None = None
+    modality_mapping: str | None = None
 
 
 def to_argv(config: FinetuneConfig) -> list[str]:
@@ -105,11 +104,8 @@ def config_schema() -> dict[str, Any]:
 
     schema = TypeAdapter(StudioConfig).json_schema()
     properties = schema["properties"]
-    properties["so101_actions"]["description"] = (
-        "Confirm absolute SO-101 target positions to prepare Studio v3 data for NEW_EMBODIMENT."
-    )
-    for role in ("front", "wrist"):
-        properties[f"so101_{role}"]["description"] = f"Recorded {role} camera name if detection is ambiguous."
+    properties["embodiment_mapping"]["description"] = "Path to reusable joint-space control JSON."
+    properties["modality_mapping"]["description"] = "Path to recording-specific field and camera bindings JSON."
     for name in STUDIO_OWNED_FIELDS:
         properties.pop(name, None)
     properties["base_model_path"]["default"] = DEFAULT_BASE_MODEL
